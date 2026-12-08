@@ -18,14 +18,19 @@ module.exports = (req, res, next) => {
     });
   }
 
-  if (typeof weightKg !== "number" || !Number.isFinite(weightKg) || weightKg < 0.1) {
+  if (
+    typeof weightKg !== "number" ||
+    !Number.isFinite(weightKg) ||
+    weightKg < 0.1 ||
+    weightKg > 30
+  ) {
     return res.status(400).json({
       success: false,
-      message: "Weight must be a number greater than or equal to 0.1 kg"
+      message: "Weight must be a number between 0.1 and 30 kg"
     });
   }
 
-  if (!["standard", "express"].includes(serviceType)) {
+  if (serviceType !== undefined && !["standard", "express"].includes(serviceType)) {
     return res.status(400).json({
       success: false,
       message: "Service type must be standard or express"

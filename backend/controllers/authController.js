@@ -69,7 +69,7 @@ exports.login = async (req, res) => {
 
   const customer = await Customer.findOne({
     email: email.trim().toLowerCase()
-  });
+  }).select("+password");
   if (
     !customer ||
     !(await bcrypt.compare(password, customer.password))

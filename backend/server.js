@@ -11,6 +11,8 @@ const hubRoutes = require("./routes/hubRoutes");
 
 const requestLogger = require("./middleware/requestLogger");
 const errorHandler = require("./middleware/errorHandler");
+const registerNotificationListener = require("./listeners/notificationListener");
+const seedHubs = require("./utils/seedHubs");
 
 app.use(requestLogger);
 app.use(express.json());
@@ -42,6 +44,8 @@ async function startServer() {
   try {
     await mongoose.connect(process.env.MONGO_URI);
     console.log("MongoDB connected successfully");
+    await seedHubs();
+    registerNotificationListener();
 
     app.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);

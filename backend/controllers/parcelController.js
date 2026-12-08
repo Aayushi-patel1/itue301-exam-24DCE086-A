@@ -1,8 +1,10 @@
 const mongoose = require("mongoose");
+const crypto = require("crypto");
 const Parcel = require("../models/Parcel");
+const Customer = require("../models/Customer");
 const Hub = require("../models/Hub");
 const cache = require("../utils/cache");
-const parcelEvents = require("../utils/parcelEvents");
+const parcelEvents = require("../events/parcelEvents");
 
 const statuses = [
   "booked",
@@ -16,9 +18,9 @@ const invalidId = (res) => res.status(400).json({
   message: "Invalid parcel ID"
 });
 
-const conflict = (message) => {
+const badRequest = (message) => {
   const error = new Error(message);
-  error.statusCode = 409;
+  error.statusCode = 400;
   error.isOperational = true;
   return error;
 };
@@ -28,7 +30,7 @@ exports.bookParcel = async (req, res) => {
     originHubId,
     destinationCity,
     weightKg,
-    serviceType
+    serviceType = "standard"
   } = req.body;
 
   const hub = await Hub.findOne({
@@ -37,18 +39,14 @@ exports.bookParcel = async (req, res) => {
   });
 
   if (!hub) {
-    const error = new Error("Invalid or non-operational origin hub");
-    error.statusCode = 400;
-    error.isOperational = true;
-    throw error;
+    throw badRequest("Invalid or non-operational origin hub");
   }
 
   const baseCharge = 50 + 20 * weightKg;
   const charge = Math.round(
     serviceType === "express" ? baseCharge * 1.5 : baseCharge
   );
-  const trackingId =
-    "SP" + Date.now() + Math.floor(Math.random() * 1000);
+  const trackingId = `SP${Date.now()}${crypto.randomInt(100000, 1000000)}`;
 
   const parcel = await Parcel.create({
     trackingId,
@@ -60,8 +58,13 @@ exports.bookParcel = async (req, res) => {
     charge
   });
 
+  const customer = await Customer.findById(req.user.id).select("email");
   cache.flushAll();
-  parcelEvents.emit("parcelBooked", parcel);
+  parcelEvents.emit("parcel-booked", {
+    trackingId: parcel.trackingId,
+    destinationCity: parcel.destinationCity,
+    customerEmail: customer.email
+  });
 
   res.status(201).json({
     success: true,
@@ -77,7 +80,10 @@ exports.getMyParcels = async (req, res) => {
   if (!parcels) {
     parcels = await Parcel.find({
       customerId: req.user.id
-    }).sort({ createdAt: -1 });
+    })
+      .sort({ createdAt: -1 })
+      .populate("originHubId", "name city")
+      .lean();
     cache.set(key, parcels);
   }
 
@@ -105,7 +111,7 @@ exports.cancelParcel = async (req, res) => {
   }
 
   if (parcel.status !== "booked") {
-    throw conflict("Only booked parcels can be cancelled");
+    throw badRequest("Only booked parcels can be cancelled");
   }
 
   parcel.status = "cancelled";
@@ -127,7 +133,8 @@ exports.getAllParcels = async (req, res) => {
     parcels = await Parcel.find()
       .populate("customerId", "name email phone role")
       .populate("originHubId", "name city pincode")
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .lean();
     cache.set(key, parcels);
   }
 
@@ -148,11 +155,16 @@ exports.updateParcelStatus = async (req, res) => {
   }
 
   const currentStatusIndex = statuses.indexOf(parcel.status);
-  if (currentStatusIndex < 0 || currentStatusIndex === statuses.length - 1) {
-    throw conflict("Parcel cannot move to another status");
+  const nextStatus = statuses[currentStatusIndex + 1];
+  if (
+    currentStatusIndex < 0 ||
+    !nextStatus ||
+    (req.body && req.body.status !== undefined && req.body.status !== nextStatus)
+  ) {
+    throw badRequest("Parcel status must advance to the next valid status");
   }
 
-  parcel.status = statuses[currentStatusIndex + 1];
+  parcel.status = nextStatus;
   await parcel.save();
   cache.flushAll();
 

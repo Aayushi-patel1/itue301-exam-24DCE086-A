@@ -107,3 +107,37 @@ Passwords are hashed with bcrypt. Registration always creates a `customer`, rega
 
 The API reaches Level 2 of the Richardson Maturity Model because it uses resource-based URLs, HTTP methods, and meaningful HTTP status codes.<br>
 It does not reach Level 3 because it does not implement HATEOAS links.
+
+## Task 4 – MongoDB + Mongoose Schema Design, Validation and Business Rules
+
+- Customer, Hub, and Parcel use Mongoose timestamps. Customer email is stored lowercase, password is excluded from default queries, and role is constrained to customer, agent, or admin.
+- Hub pincode validation requires exactly six digits. Parcel validation enforces weight from 0.1 to 30 kg, non-negative server-calculated charges, unique tracking IDs, and the defined service/status enums.
+- Parcels have a `{ customerId: 1, createdAt: -1 }` index. The customer parcel query filters by the authenticated customer, sorts newest first, and populates the origin hub's name and city.
+- The backend seeds three hubs idempotently at startup, including one non-operational hub. Parcel cancellation is limited to booked parcels; agent status changes must follow the next step in the defined sequence.
+- Mongoose validation and cast errors return HTTP 400, duplicate-key errors return HTTP 409, and internal database details are not included in client responses.
+
+## Task 5 – Caching, Event-Driven Asynchronous Processing and Scaling Analysis
+
+### Hub cache performance
+
+`GET /api/v1/hubs` caches operational hubs under `hubs:all` for 60 seconds. Responses indicate `X-Cache: MISS` on database reads and `X-Cache: HIT` on cache reads; hub creation and operational-status changes invalidate the entry.
+
+Measured with six local HTTP requests to the running backend, using `performance.now()` for client-observed response time:
+
+| Cache result | Request times (ms) | Average (ms) |
+|---|---:|---:|
+| MISS (3 requests) | 6.30, 6.72, 9.59 | 7.54 |
+| HIT (3 requests) | 2.92, 5.21, 3.34 | 3.82 |
+
+In this local sample, HIT requests averaged 3.72 ms faster (about 49.3% lower) than MISS requests; timings vary by environment.
+
+### Parcel notification events
+
+After a parcel is saved, the API emits `parcel-booked` with its tracking ID, destination city, and customer email. A shared `ParcelEvents` instance delivers the event to a startup-registered listener, which simulates an SMS with a two-second delay and logs timestamped `[NOTIFY] start` and `[NOTIFY] done` messages without delaying the HTTP 201 response.
+
+### Scaling analysis
+
+- Each NodeCache instance stores entries in its own process memory, so three backend instances do not share cached hub data.
+- Invalidating the cache on one instance does not invalidate the other instances; they can serve stale hub results until their entries expire.
+- An in-process EventEmitter only reaches listeners in that process; events are neither shared across instances nor persisted for recovery after a crash.
+- A scaled deployment should use a shared cache such as Redis with cross-instance invalidation and a durable message broker or queue for notification events.
