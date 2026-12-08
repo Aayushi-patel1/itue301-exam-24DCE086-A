@@ -3,6 +3,7 @@ const router = express.Router();
 
 const authGuard = require("../middleware/authGuard");
 const authorize = require("../middleware/authorize");
+const validateParcel = require("../middleware/validateParcel");
 
 const {
   bookParcel,
@@ -12,13 +13,14 @@ const {
   updateParcelStatus
 } = require("../controllers/parcelController");
 
-router.post("/", authGuard, bookParcel);
+router.post("/", authGuard, authorize("customer"), validateParcel, bookParcel);
 
-router.get("/my", authGuard, getMyParcels);
+router.get("/my", authGuard, authorize("customer"), getMyParcels);
 
 router.patch(
-  "/:trackingId/cancel",
+  "/:id/cancel",
   authGuard,
+  authorize("customer"),
   cancelParcel
 );
 
@@ -30,9 +32,9 @@ router.get(
 );
 
 router.patch(
-  "/:trackingId/status",
+  "/:id/status",
   authGuard,
-  authorize("agent", "admin"),
+  authorize("agent"),
   updateParcelStatus
 );
 

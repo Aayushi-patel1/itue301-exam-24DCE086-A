@@ -12,22 +12,24 @@ const hubRoutes = require("./routes/hubRoutes");
 const requestLogger = require("./middleware/requestLogger");
 const errorHandler = require("./middleware/errorHandler");
 
-app.use(cors());
-app.use(express.json());
 app.use(requestLogger);
-
-app.get("/", (req, res) => {
-  res.json({
-    message: "SwiftParcel Backend is running"
-  });
-});
+app.use(express.json());
+app.use(cors());
 
 app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/parcels", parcelRoutes);
 app.use("/api/v1/hubs", hubRoutes);
 
+app.get("/", (req, res) => {
+  res.json({
+    success: true,
+    message: "SwiftParcel Backend is running"
+  });
+});
+
 app.use((req, res) => {
   res.status(404).json({
+    success: false,
     message: "API route not found"
   });
 });

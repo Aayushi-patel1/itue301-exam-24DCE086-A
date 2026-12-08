@@ -2,70 +2,94 @@ const Customer = require("../models/Customer");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 
+const safeCustomer = (customer) => ({
+  id: customer._id.toString(),
+  name: customer.name,
+  email: customer.email,
+  phone: customer.phone,
+  role: customer.role
+});
+
+const badRequest = (message) => {
+  const error = new Error(message);
+  error.statusCode = 400;
+  error.isOperational = true;
+  return error;
+};
+
 exports.register = async (req, res) => {
-  try {
-    const { name, email, password, phone } = req.body;
-
-    if (!name || !email || !password || !phone) {
-      return res.status(400).json({ message: "All fields are required" });
-    }
-
-    const existing = await Customer.findOne({ email });
-    if (existing) {
-      return res.status(409).json({ message: "Email already registered" });
-    }
-
-    const hashedPassword = await bcrypt.hash(password, 10);
-
-    const customer = await Customer.create({
-      name, email, password: hashedPassword, phone
-    });
-
-    res.status(201).json({
-      message: "Registration successful",
-      customer: {
-        id: customer._id,
-        name: customer.name,
-        email: customer.email,
-        role: customer.role
-      }
-    });
-  } catch (error) {
-    res.status(500).json({ message: error.message });
+  const { name, email, password, phone } = req.body || {};
+  if (
+    typeof name !== "string" ||
+    !name.trim() ||
+    typeof email !== "string" ||
+    !email.trim() ||
+    typeof password !== "string" ||
+    !password ||
+    typeof phone !== "string" ||
+    !phone.trim()
+  ) {
+    throw badRequest("Name, email, password, and phone are required");
   }
+
+  const normalizedEmail = email.trim().toLowerCase();
+  const existing = await Customer.findOne({ email: normalizedEmail });
+  if (existing) {
+    const error = new Error("Email already registered");
+    error.statusCode = 409;
+    error.isOperational = true;
+    throw error;
+  }
+
+  const customer = await Customer.create({
+    name: name.trim(),
+    email: normalizedEmail,
+    password: await bcrypt.hash(password, 10),
+    phone: phone.trim(),
+    role: "customer"
+  });
+
+  res.status(201).json({
+    success: true,
+    message: "Registration successful",
+    customer: safeCustomer(customer)
+  });
 };
 
 exports.login = async (req, res) => {
-  try {
-    const { email, password } = req.body;
-
-    const customer = await Customer.findOne({ email });
-    if (!customer) {
-      return res.status(401).json({ message: "Invalid email or password" });
-    }
-
-    const validPassword = await bcrypt.compare(password, customer.password);
-    if (!validPassword) {
-      return res.status(401).json({ message: "Invalid email or password" });
-    }
-
-    const token = jwt.sign(
-      { id: customer._id, role: customer.role },
-      process.env.JWT_SECRET,
-      { expiresIn: "1d" }
-    );
-
-    res.json({
-      message: "Login successful",
-      token,
-      customer: {
-        id: customer._id,
-        name: customer.name,
-        email: customer.email,
-        role: customer.role
-      }
-    });
-  } catch (error) {
-    res.status(500).json({ message: error.message });
+  const { email, password } = req.body || {};
+  if (
+    typeof email !== "string" ||
+    !email.trim() ||
+    typeof password !== "string" ||
+    !password
+  ) {
+    throw badRequest("Email and password are required");
   }
+
+  const customer = await Customer.findOne({
+    email: email.trim().toLowerCase()
+  });
+  if (
+    !customer ||
+    !(await bcrypt.compare(password, customer.password))
+  ) {
+    const error = new Error("Invalid email or password");
+    error.statusCode = 401;
+    error.isOperational = true;
+    throw error;
+  }
+
+  const token = jwt.sign(
+    { id: customer._id.toString(), role: customer.role },
+    process.env.JWT_SECRET,
+    { expiresIn: "1h" }
+  );
+
+  res.json({
+    success: true,
+    message: "Login successful",
+    token,
+    customer: safeCustomer(customer)
+  });
 };

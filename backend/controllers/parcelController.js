@@ -1,192 +1,164 @@
+const mongoose = require("mongoose");
 const Parcel = require("../models/Parcel");
 const Hub = require("../models/Hub");
 const cache = require("../utils/cache");
 const parcelEvents = require("../utils/parcelEvents");
 
+const statuses = [
+  "booked",
+  "in-transit",
+  "out-for-delivery",
+  "delivered"
+];
+
+const invalidId = (res) => res.status(400).json({
+  success: false,
+  message: "Invalid parcel ID"
+});
+
+const conflict = (message) => {
+  const error = new Error(message);
+  error.statusCode = 409;
+  error.isOperational = true;
+  return error;
+};
+
 exports.bookParcel = async (req, res) => {
-  try {
-    const {
-      originHubId,
-      destinationCity,
-      weightKg,
-      serviceType
-    } = req.body;
+  const {
+    originHubId,
+    destinationCity,
+    weightKg,
+    serviceType
+  } = req.body;
 
-    if (!originHubId || !destinationCity || !weightKg || !serviceType) {
-      return res.status(400).json({
-        message: "All fields are required"
-      });
-    }
+  const hub = await Hub.findOne({
+    _id: originHubId,
+    isOperational: true
+  });
 
-    if (!["standard", "express"].includes(serviceType)) {
-      return res.status(400).json({
-        message: "Invalid service type"
-      });
-    }
-
-    if (!Number.isFinite(Number(weightKg)) || Number(weightKg) <= 0) {
-      return res.status(400).json({
-        message: "Weight must be greater than zero"
-      });
-    }
-
-    const hub = await Hub.findOne({
-      _id: originHubId,
-      isOperational: true
-    });
-
-    if (!hub) {
-      return res.status(400).json({
-        message: "Invalid or non-operational origin hub"
-      });
-    }
-
-    const baseCharge = 50 + 20 * Number(weightKg);
-
-    const charge = Math.round(
-      serviceType === "express"
-        ? baseCharge * 1.5
-        : baseCharge
-    );
-
-    const trackingId =
-      "SP" + Date.now() + Math.floor(Math.random() * 1000);
-
-    const parcel = await Parcel.create({
-      trackingId,
-      customerId: req.user.id,
-      originHubId,
-      destinationCity,
-      weightKg: Number(weightKg),
-      serviceType,
-      charge
-    });
-
-    cache.flushAll();
-
-    parcelEvents.emit("parcelBooked", parcel);
-
-    res.status(201).json({
-      message: "Parcel booked successfully",
-      parcel
-    });
-  } catch (error) {
-    res.status(500).json({ message: error.message });
+  if (!hub) {
+    const error = new Error("Invalid or non-operational origin hub");
+    error.statusCode = 400;
+    error.isOperational = true;
+    throw error;
   }
+
+  const baseCharge = 50 + 20 * weightKg;
+  const charge = Math.round(
+    serviceType === "express" ? baseCharge * 1.5 : baseCharge
+  );
+  const trackingId =
+    "SP" + Date.now() + Math.floor(Math.random() * 1000);
+
+  const parcel = await Parcel.create({
+    trackingId,
+    customerId: req.user.id,
+    originHubId,
+    destinationCity: destinationCity.trim(),
+    weightKg,
+    serviceType,
+    charge
+  });
+
+  cache.flushAll();
+  parcelEvents.emit("parcelBooked", parcel);
+
+  res.status(201).json({
+    success: true,
+    message: "Parcel booked successfully",
+    parcel
+  });
 };
 
 exports.getMyParcels = async (req, res) => {
-  try {
-    const key = `myParcels_${req.user.id}`;
+  const key = `myParcels_${req.user.id}`;
+  let parcels = cache.get(key);
 
-    let parcels = cache.get(key);
-
-    if (!parcels) {
-      parcels = await Parcel.find({
-        customerId: req.user.id
-      }).sort({ createdAt: -1 });
-
-      cache.set(key, parcels);
-    }
-
-    res.json({ parcels });
-  } catch (error) {
-    res.status(500).json({ message: error.message });
+  if (!parcels) {
+    parcels = await Parcel.find({
+      customerId: req.user.id
+    }).sort({ createdAt: -1 });
+    cache.set(key, parcels);
   }
+
+  res.json({ success: true, parcels });
 };
 
 exports.cancelParcel = async (req, res) => {
-  try {
-    const parcel = await Parcel.findOne({
-      trackingId: req.params.trackingId,
-      customerId: req.user.id
-    });
-
-    if (!parcel) {
-      return res.status(404).json({
-        message: "Parcel not found"
-      });
-    }
-
-    if (parcel.status !== "booked") {
-      return res.status(400).json({
-        message: "Only booked parcels can be cancelled"
-      });
-    }
-
-    parcel.status = "cancelled";
-    await parcel.save();
-
-    cache.flushAll();
-
-    res.json({
-      message: "Parcel cancelled successfully",
-      parcel
-    });
-  } catch (error) {
-    res.status(500).json({ message: error.message });
+  if (!mongoose.isObjectIdOrHexString(req.params.id)) {
+    return invalidId(res);
   }
+
+  const parcel = await Parcel.findById(req.params.id);
+  if (!parcel) {
+    return res.status(404).json({
+      success: false,
+      message: "Parcel not found"
+    });
+  }
+
+  if (parcel.customerId.toString() !== req.user.id) {
+    return res.status(403).json({
+      success: false,
+      message: "You can only cancel your own parcels"
+    });
+  }
+
+  if (parcel.status !== "booked") {
+    throw conflict("Only booked parcels can be cancelled");
+  }
+
+  parcel.status = "cancelled";
+  await parcel.save();
+  cache.flushAll();
+
+  res.json({
+    success: true,
+    message: "Parcel cancelled successfully",
+    parcel
+  });
 };
 
 exports.getAllParcels = async (req, res) => {
-  try {
-    const key = "allParcels";
+  const key = "allParcels";
+  let parcels = cache.get(key);
 
-    let parcels = cache.get(key);
-
-    if (!parcels) {
-      parcels = await Parcel.find()
-        .populate("customerId", "name email phone")
-        .populate("originHubId", "name city pincode")
-        .sort({ createdAt: -1 });
-
-      cache.set(key, parcels);
-    }
-
-    res.json({ parcels });
-  } catch (error) {
-    res.status(500).json({ message: error.message });
+  if (!parcels) {
+    parcels = await Parcel.find()
+      .populate("customerId", "name email phone role")
+      .populate("originHubId", "name city pincode")
+      .sort({ createdAt: -1 });
+    cache.set(key, parcels);
   }
+
+  res.json({ success: true, parcels });
 };
 
 exports.updateParcelStatus = async (req, res) => {
-  try {
-    const allowedStatuses = [
-      "booked",
-      "in-transit",
-      "out-for-delivery",
-      "delivered",
-      "cancelled"
-    ];
-
-    const { status } = req.body;
-
-    if (!allowedStatuses.includes(status)) {
-      return res.status(400).json({
-        message: "Invalid parcel status"
-      });
-    }
-
-    const parcel = await Parcel.findOne({
-      trackingId: req.params.trackingId
-    });
-
-    if (!parcel) {
-      return res.status(404).json({
-        message: "Parcel not found"
-      });
-    }
-
-    parcel.status = status;
-    await parcel.save();
-
-    cache.flushAll();
-
-    res.json({
-      message: "Parcel status updated successfully",
-      parcel
-    });
-  } catch (error) {
-    res.status(500).json({ message: error.message });
+  if (!mongoose.isObjectIdOrHexString(req.params.id)) {
+    return invalidId(res);
   }
+
+  const parcel = await Parcel.findById(req.params.id);
+  if (!parcel) {
+    return res.status(404).json({
+      success: false,
+      message: "Parcel not found"
+    });
+  }
+
+  const currentStatusIndex = statuses.indexOf(parcel.status);
+  if (currentStatusIndex < 0 || currentStatusIndex === statuses.length - 1) {
+    throw conflict("Parcel cannot move to another status");
+  }
+
+  parcel.status = statuses[currentStatusIndex + 1];
+  await parcel.save();
+  cache.flushAll();
+
+  res.json({
+    success: true,
+    message: "Parcel status updated successfully",
+    parcel
+  });
 };

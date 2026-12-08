@@ -46,10 +46,10 @@ export default function MyParcelsPage() {
       ? parcels
       : parcels.filter((parcel) => parcel.status === filter);
 
-  const cancelParcel = async (trackingId) => {
+  const cancelParcel = async (parcelId) => {
     try {
       const response = await fetch(
-        `${API_URL}/api/v1/parcels/${trackingId}/cancel`,
+        `${API_URL}/api/v1/parcels/${parcelId}/cancel`,
         {
           method: "PATCH",
           headers: { Authorization: `Bearer ${token}` }
@@ -63,13 +63,13 @@ export default function MyParcelsPage() {
       if (updatedParcel) {
         setParcels((previous) =>
           previous.map((parcel) =>
-            parcel.trackingId === trackingId ? updatedParcel : parcel
+            parcel._id === parcelId ? updatedParcel : parcel
           )
         );
       } else {
         setParcels((previous) =>
           previous.map((parcel) =>
-            parcel.trackingId === trackingId
+            parcel._id === parcelId
               ? { ...parcel, status: "cancelled" }
               : parcel
           )
@@ -105,7 +105,7 @@ export default function MyParcelsPage() {
           <ParcelCard
             key={parcel._id || parcel.trackingId}
             parcel={parcel}
-            onCancel={() => cancelParcel(parcel.trackingId)}
+            onCancel={() => cancelParcel(parcel._id)}
           />
         ))
       )}

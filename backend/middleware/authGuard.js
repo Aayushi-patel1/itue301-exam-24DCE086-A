@@ -2,17 +2,31 @@ const jwt = require("jsonwebtoken");
 
 module.exports = (req, res, next) => {
   try {
-    const token = req.headers.authorization?.split(" ")[1];
+    const authorization = req.headers.authorization || "";
+    const match = authorization.match(/^Bearer\s+(\S+)$/i);
 
-    if (!token) {
-      return res.status(401).json({ message: "Authentication required" });
+    if (!match) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication required"
+      });
     }
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = { id: decoded.id, role: decoded.role };
+    const decoded = jwt.verify(match[1], process.env.JWT_SECRET);
+    if (!decoded.id || !decoded.role) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid or expired token"
+      });
+    }
+
+    req.user = { id: String(decoded.id), role: decoded.role };
 
     next();
   } catch (error) {
-    res.status(401).json({ message: "Invalid or expired token" });
+    res.status(401).json({
+      success: false,
+      message: "Invalid or expired token"
+    });
   }
 };
