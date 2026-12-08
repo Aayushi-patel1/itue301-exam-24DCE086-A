@@ -1,94 +1,114 @@
 
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import ParcelCard from "../components/ParcelCard";
 import { useAuth } from "../context/AuthContext";
+import API_URL from "../services/api";
 
-function MyParcelsPage() {
-  const { token } = useAuth();
-
+export default function MyParcelsPage() {
   const [parcels, setParcels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [filter, setFilter] = useState("All");
 
-  const fetchParcels = async () => {
-    try {
-      const response = await fetch(
-        "http://localhost:5000/api/v1/parcels/my",
-        {
-          headers: {
-            Authorization: `Bearer ${token}`
-          }
-        }
-      );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.message || "Failed to fetch parcels");
-      }
-
-      setParcels(data.parcels || []);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const { token, logout } = useAuth();
+  const navigate = useNavigate();
 
   useEffect(() => {
+    const fetchParcels = async () => {
+      try {
+        const response = await fetch(`${API_URL}/api/v1/parcels/my`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+
+        if (response.status === 401) {
+          logout();
+          navigate("/");
+          return;
+        }
+
+        if (!response.ok) throw new Error();
+
+        const data = await response.json();
+        setParcels(data.parcels || []);
+      } catch {
+        setError("Unable to load your parcels. Please try again.");
+      } finally {
+        setLoading(false);
+      }
+    };
+
     fetchParcels();
   }, [token]);
 
-  const handleCancel = async (trackingId) => {
+  const filteredParcels =
+    filter === "All"
+      ? parcels
+      : parcels.filter((parcel) => parcel.status === filter);
+
+  const cancelParcel = async (trackingId) => {
     try {
       const response = await fetch(
-        `http://localhost:5000/api/v1/parcels/${trackingId}/cancel`,
+        `${API_URL}/api/v1/parcels/${trackingId}/cancel`,
         {
           method: "PATCH",
-          headers: {
-            Authorization: `Bearer ${token}`
-          }
+          headers: { Authorization: `Bearer ${token}` }
         }
       );
 
       const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Cancellation failed");
 
-      if (!response.ok) {
-        throw new Error(data.message || "Cancellation failed");
+      const updatedParcel = data.parcel || data.updatedParcel;
+      if (updatedParcel) {
+        setParcels((previous) =>
+          previous.map((parcel) =>
+            parcel.trackingId === trackingId ? updatedParcel : parcel
+          )
+        );
+      } else {
+        setParcels((previous) =>
+          previous.map((parcel) =>
+            parcel.trackingId === trackingId
+              ? { ...parcel, status: "cancelled" }
+              : parcel
+          )
+        );
       }
-
-      fetchParcels();
     } catch (err) {
-      setError(err.message);
+      alert(err.message);
     }
   };
 
-  if (loading) return <h2>Loading parcels...</h2>;
+  if (loading) return <p>Loading your parcels...</p>;
+  if (error) return <p>{error}</p>;
 
   return (
-    <div className="page-container">
-      <h1>My Parcels</h1>
+    <div>
+      <h2>My Parcels</h2>
 
-      {error && <p className="error">{error}</p>}
+      <label htmlFor="statusFilter">Filter by status: </label>
+      <select
+        id="statusFilter"
+        value={filter}
+        onChange={(e) => setFilter(e.target.value)}
+      >
+        {["All", "booked", "in-transit", "out-for-delivery", "delivered", "cancelled"].map((status) => (
+          <option key={status} value={status}>{status}</option>
+        ))}
+      </select>
 
-      {parcels.length === 0 ? (
+      {filteredParcels.length === 0 ? (
         <p>No parcels found.</p>
       ) : (
-        parcels.map((parcel) => (
+        filteredParcels.map((parcel) => (
           <ParcelCard
-            key={parcel.trackingId}
-            trackingId={parcel.trackingId}
-            destinationCity={parcel.destinationCity}
-            weightKg={parcel.weightKg}
-            serviceType={parcel.serviceType}
-            status={parcel.status}
-            charge={parcel.charge}
-            onCancel={handleCancel}
+            key={parcel._id || parcel.trackingId}
+            parcel={parcel}
+            onCancel={() => cancelParcel(parcel.trackingId)}
           />
         ))
       )}
     </div>
   );
 }
-
-export default MyParcelsPage;

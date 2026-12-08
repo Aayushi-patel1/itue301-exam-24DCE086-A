@@ -1,19 +1,14 @@
-
-import { Navigate, Outlet } from "react-router-dom";
+import { Navigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
-const ProtectedRoute = ({ requiredRole }) => {
-  const { token, role } = useAuth();
+export default function ProtectedRoute({ children, allowedRoles }) {
+  const { customer, token } = useAuth();
 
-  if (!token) {
-    return <Navigate to="/" replace />;
+  if (!token) return <Navigate to="/" replace />;
+
+  if (allowedRoles && !allowedRoles.includes(customer?.role)) {
+    return <Navigate to="/my-parcels" replace />;
   }
 
-  if (requiredRole && role !== requiredRole) {
-    return <Navigate to="/book" replace />;
-  }
-
-  return <Outlet />;
-};
-
-export default ProtectedRoute;
+  return children;
+}
